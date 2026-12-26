@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 
-import '../common.dart';
+import '../common.dart' show connect;
 
 const _macRemoteBase = 'https://macremote.daanplus.cn';
 
