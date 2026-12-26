@@ -1,0 +1,298 @@
+// CelneDesk: MacRemote 账号登录、平台设备列表、点击取临时密码并连接。
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher_string.dart';
+
+import '../common.dart';
+
+const _macRemoteBase = 'https://macremote.daanplus.cn';
+
+class MacRemoteSession {
+  static String? token;
+  static String? displayName;
+
+  static bool get loggedIn => token != null && token!.isNotEmpty;
+}
+
+Map<String, String> _headers({bool auth = false}) => {
+      'Content-Type': 'application/json',
+      if (auth && MacRemoteSession.token != null)
+        'Authorization': 'Bearer ${MacRemoteSession.token}',
+    };
+
+String _serverMessage(http.Response r) {
+  try {
+    final json = jsonDecode(r.body);
+    if (json is Map && json['detail'] != null) {
+      final d = json['detail'];
+      return d is String ? d : jsonEncode(d);
+    }
+  } catch (_) {}
+  return 'HTTP ${r.statusCode}';
+}
+
+Future<http.Response> _post(String path, Map<String, dynamic> body,
+    {bool auth = false}) async {
+  final r = await http
+      .post(Uri.parse('$_macRemoteBase$path'),
+          headers: _headers(auth: auth), body: jsonEncode(body))
+      .timeout(const Duration(seconds: 20));
+  if (r.statusCode < 200 || r.statusCode >= 300) {
+    throw Exception(_serverMessage(r));
+  }
+  return r;
+}
+
+Future<http.Response> _get(String path) async {
+  final r = await http
+      .get(Uri.parse('$_macRemoteBase$path'), headers: _headers(auth: true))
+      .timeout(const Duration(seconds: 20));
+  if (r.statusCode < 200 || r.statusCode >= 300) {
+    throw Exception(_serverMessage(r));
+  }
+  return r;
+}
+
+Future<void> showMacRemoteDevices(BuildContext pageContext) async {
+  await showDialog<void>(
+    context: pageContext,
+    builder: (dialogContext) => _MacRemoteDialog(pageContext: pageContext),
+  );
+}
+
+class _MacRemoteDialog extends StatefulWidget {
+  const _MacRemoteDialog({required this.pageContext});
+  final BuildContext pageContext;
+
+  @override
+  State<_MacRemoteDialog> createState() => _MacRemoteDialogState();
+}
+
+class _MacRemoteDialogState extends State<_MacRemoteDialog> {
+  List<Map<String, dynamic>> _devices = [];
+  bool _loading = false;
+  bool _polling = false;
+  bool _connecting = false;
+  String? _error;
+  String? _userCode;
+
+  @override
+  void initState() {
+    super.initState();
+    if (MacRemoteSession.loggedIn) {
+      _loadDevices();
+    }
+  }
+
+  Future<void> _loadDevices() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final r = await _get('/v1/app/devices');
+      final j = jsonDecode(r.body) as Map<String, dynamic>;
+      final list = (j['devices'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (!mounted) return;
+      setState(() => _devices = list);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _login() async {
+    if (_polling) return;
+    setState(() {
+      _polling = true;
+      _error = null;
+      _userCode = null;
+    });
+    try {
+      final start = await _post('/v1/app/auth/start', {'client_name': 'CelneDesk'});
+      final sj = jsonDecode(start.body) as Map<String, dynamic>;
+      final deviceCode = sj['device_code'] as String;
+      final url = sj['verification_url'] as String;
+      if (!mounted) return;
+      setState(() => _userCode = sj['user_code'] as String?);
+      final opened = await launchUrlString(url);
+      if (!opened) {
+        throw Exception('无法打开系统浏览器，请手动访问：$url');
+      }
+      for (var i = 0; i < 300; i++) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        final r = await _post('/v1/app/auth/token', {'device_code': deviceCode});
+        final tj = jsonDecode(r.body) as Map<String, dynamic>;
+        if (tj['status'] == 'approved' && tj['access_token'] != null) {
+          MacRemoteSession.token = tj['access_token'] as String;
+          MacRemoteSession.displayName =
+              (tj['user'] as Map?)?['display_name'] as String?;
+          if (!mounted) return;
+          setState(() {
+            _polling = false;
+            _userCode = null;
+          });
+          await _loadDevices();
+          return;
+        }
+        // status == pending → 继续轮询
+      }
+      throw Exception('授权已超时，请重新点击登录。');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _polling = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _connect(Map<String, dynamic> device) async {
+    if (_connecting) return;
+    setState(() {
+      _connecting = true;
+      _error = null;
+    });
+    try {
+      final id = device['id'] as String;
+      final r = await _post('/v1/devices/$id/rustdesk/open', const {}, auth: true);
+      final j = jsonDecode(r.body) as Map<String, dynamic>;
+      final rid = j['rustdesk_id'] as String;
+      final password = j['password'] as String;
+      if (!mounted) return;
+      final pageContext = widget.pageContext;
+      Navigator.of(context).pop();
+      await connect(pageContext, rid, password: password);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _connecting = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loggedIn = MacRemoteSession.loggedIn;
+    return Dialog(
+      child: SizedBox(
+        width: 560,
+        height: 620,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.cloud_outlined),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('雨花石远程 · MacRemote 设备',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (!loggedIn) ...[
+                const Text('使用你的 MacRemote 账号查看有权限的设备。连接时会自动获取本次临时密码，操作会记入平台审计。'),
+                const SizedBox(height: 16),
+                if (_polling) ...[
+                  Row(children: [
+                    const SizedBox(width: 18, height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(_userCode == null
+                          ? '正在打开浏览器...'
+                          : '请在浏览器中确认授权（授权码 $_userCode）'),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  const Text('同意授权后回到本窗口即可，无需再点其他按钮。',
+                      style: TextStyle(color: Colors.grey)),
+                ] else
+                  FilledButton.icon(
+                    onPressed: _login,
+                    icon: const Icon(Icons.login),
+                    label: const Text('登录 MacRemote'),
+                  ),
+              ] else ...[
+                Row(children: [
+                  const Icon(Icons.person_outline, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('已登录：${MacRemoteSession.displayName ?? 'MacRemote 账号'}')),
+                  IconButton(
+                    tooltip: '刷新',
+                    onPressed: _loading ? null : _loadDevices,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        MacRemoteSession.token = null;
+                        MacRemoteSession.displayName = null;
+                        _devices = [];
+                        _error = null;
+                      });
+                    },
+                    child: const Text('退出'),
+                  ),
+                ]),
+                const Divider(),
+                Expanded(child: _buildDeviceList()),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeviceList() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_devices.isEmpty) {
+      return const Center(child: Text('当前账号没有可见设备'));
+    }
+    return ListView.separated(
+      itemCount: _devices.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, i) {
+        final d = _devices[i];
+        final online = d['online'] == true;
+        final rid = (d['rustdesk_id'] ?? '').toString();
+        return ListTile(
+          dense: true,
+          leading: Icon(Icons.circle, size: 12,
+              color: online ? Colors.green : Colors.grey),
+          title: Text((d['name'] ?? rid).toString()),
+          subtitle: Text(
+              '${online ? '在线' : '离线'}${rid.isEmpty ? '' : ' · ID $rid'}${d['owner'] == null ? '' : ' · ${d['owner']}'}'),
+          trailing: FilledButton.tonal(
+            onPressed: _connecting ? null : () => _connect(d),
+            child: const Text('连接'),
+          ),
+        );
+      },
+    );
+  }
+}
