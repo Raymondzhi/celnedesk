@@ -287,10 +287,13 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   @override
   Widget build(BuildContext context) {
     final loggedIn = MacRemoteSession.loggedIn;
+    final screen = MediaQuery.of(context).size;
+    final dialogWidth = screen.width < 620 ? screen.width - 40 : 560.0;
+    final dialogHeight = screen.height < 720 ? screen.height - 80 : 620.0;
     return Dialog(
       child: SizedBox(
-        width: 560,
-        height: 620,
+        width: dialogWidth,
+        height: dialogHeight,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
