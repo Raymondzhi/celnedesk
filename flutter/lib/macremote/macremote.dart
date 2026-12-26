@@ -10,7 +10,11 @@ import 'package:url_launcher/url_launcher_string.dart';
 import '../common.dart' show connect;
 import '../models/platform_model.dart';
 
-const _macRemoteBase = 'https://macremote.daanplus.cn';
+const _macRemoteDefaultBase = 'https://macremote.daanplus.cn';
+// 仅用于本地/测试构建：--dart-define=MACREMOTE_API_BASE=http://127.0.0.1:18080
+const _macRemoteBaseOverride = String.fromEnvironment('MACREMOTE_API_BASE');
+String get _macRemoteBase =>
+    _macRemoteBaseOverride.isEmpty ? _macRemoteDefaultBase : _macRemoteBaseOverride;
 
 class MacRemoteSession {
   static String? token;

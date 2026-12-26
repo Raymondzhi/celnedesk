@@ -944,8 +944,11 @@ def build_flutter_dmg(version, features):
     # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
     # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.
     mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
+    mac_api_base = os.environ.get('MACREMOTE_API_BASE', '').strip()
+    mac_dart_define = (
+        f' --dart-define=MACREMOTE_API_BASE={mac_api_base}' if mac_api_base else '')
     system2(
-        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
+        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release{mac_dart_define}')
     system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/CelneDesk.app/Contents/MacOS/')
     '''
     system2(
