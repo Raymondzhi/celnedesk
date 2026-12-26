@@ -1,0 +1,25 @@
+name: ci-smoke
+on:
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - run: |
+          sw_vers
+          xcodebuild -version
+          which flutter rustc cargo || true
+  windows:
+    runs-on: windows-2022
+    steps:
+      - shell: pwsh
+        run: |
+          [Environment]::OSVersion.VersionString
+          (Get-Command flutter -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source) -join "`n"
+          (Get-Command rustc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source) -join "`n"
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          uname -a
+          java -version
