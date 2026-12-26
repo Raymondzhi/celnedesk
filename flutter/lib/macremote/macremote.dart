@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -14,26 +15,50 @@ const _macRemoteBase = 'https://macremote.daanplus.cn';
 class MacRemoteSession {
   static String? token;
   static String? displayName;
+  static const _secure = FlutterSecureStorage();
   static final Map<String, Map<String, dynamic>> _byRustdeskId = {};
   static bool _restored = false;
   static bool _devicesLoaded = false;
 
   static bool get loggedIn => token != null && token!.isNotEmpty;
 
-  /// 从本地 local option 恢复 token（当前为 POC；后续换 Keychain）。
+  /// 恢复 token：优先 OS 安全存储（Keychain / Credential Manager / Keystore），
+  /// 读取失败时兼容旧版 local option。
   static Future<void> restore() async {
     if (_restored) return;
     _restored = true;
-    final t = bind.mainGetLocalOption(key: 'macremote_token');
-    final n = bind.mainGetLocalOption(key: 'macremote_display_name');
-    if (t.isNotEmpty) token = t;
-    if (n.isNotEmpty) displayName = n;
+    String? t;
+    String? n;
+    try {
+      t = await _secure.read(key: 'macremote_token');
+      n = await _secure.read(key: 'macremote_display_name');
+    } catch (_) {}
+    if (t == null || t.isEmpty) {
+      t = bind.mainGetLocalOption(key: 'macremote_token');
+    }
+    if (n == null || n.isEmpty) {
+      n = bind.mainGetLocalOption(key: 'macremote_display_name');
+    }
+    if (t != null && t.isNotEmpty) token = t;
+    if (n != null && n.isNotEmpty) displayName = n;
   }
 
   static Future<void> persist() async {
-    await bind.mainSetLocalOption(key: 'macremote_token', value: token ?? '');
-    await bind.mainSetLocalOption(
-        key: 'macremote_display_name', value: displayName ?? '');
+    try {
+      await _secure.write(
+          key: 'macremote_token',
+          value: (token == null || token!.isEmpty) ? null : token);
+      await _secure.write(
+          key: 'macremote_display_name',
+          value: (displayName == null || displayName!.isEmpty) ? null : displayName);
+      // 安全存储可用时清掉旧 POC 的 local option 明文副本。
+      await bind.mainSetLocalOption(key: 'macremote_token', value: '');
+      await bind.mainSetLocalOption(key: 'macremote_display_name', value: '');
+    } catch (_) {
+      await bind.mainSetLocalOption(key: 'macremote_token', value: token ?? '');
+      await bind.mainSetLocalOption(
+          key: 'macremote_display_name', value: displayName ?? '');
+    }
   }
 
   static void setDevices(List<Map<String, dynamic>> devices) {
