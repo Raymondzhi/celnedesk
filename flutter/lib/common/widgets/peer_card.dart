@@ -15,6 +15,7 @@ import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../desktop/widgets/popup_menu.dart';
+import '../../macremote/macremote.dart';
 import 'dart:math' as math;
 
 typedef PopupMenuEntryBuilder = Future<List<mod_menu.PopupMenuEntry<String>>>
@@ -1571,6 +1572,26 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     bool isRDP = false,
     bool isTerminal = false,
     String loginMethod = ''}) async {
+  await MacRemoteSession.restore();
+  if (MacRemoteSession.loggedIn) {
+    try {
+      final credential = await MacRemoteSession.openForRustdeskId(peer.id);
+      if (credential != null) {
+        connect(context, peer.id,
+            loginMethod: loginMethod,
+            password: credential['password'] as String,
+            isFileTransfer: isFileTransfer,
+            isTerminal: isTerminal,
+            isViewCamera: isViewCamera,
+            isTcpTunneling: isTcpTunneling,
+            isRDP: isRDP);
+        return;
+      }
+    } catch (e) {
+      showToast('MacRemote: $e');
+      return;
+    }
+  }
   var password = '';
   bool isSharedPassword = false;
   if (tab == PeerTabIndex.ab) {

@@ -7,14 +7,84 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../common.dart' show connect;
+import '../models/platform_model.dart';
 
 const _macRemoteBase = 'https://macremote.daanplus.cn';
 
 class MacRemoteSession {
   static String? token;
   static String? displayName;
+  static final Map<String, Map<String, dynamic>> _byRustdeskId = {};
+  static bool _restored = false;
+  static bool _devicesLoaded = false;
 
   static bool get loggedIn => token != null && token!.isNotEmpty;
+
+  /// 从本地 local option 恢复 token（当前为 POC；后续换 Keychain）。
+  static Future<void> restore() async {
+    if (_restored) return;
+    _restored = true;
+    final t = bind.mainGetLocalOption(key: 'macremote_token');
+    final n = bind.mainGetLocalOption(key: 'macremote_display_name');
+    if (t.isNotEmpty) token = t;
+    if (n.isNotEmpty) displayName = n;
+  }
+
+  static Future<void> persist() async {
+    await bind.mainSetLocalOption(key: 'macremote_token', value: token ?? '');
+    await bind.mainSetLocalOption(
+        key: 'macremote_display_name', value: displayName ?? '');
+  }
+
+  static void setDevices(List<Map<String, dynamic>> devices) {
+    _byRustdeskId.clear();
+    for (final d in devices) {
+      final rid = (d['rustdesk_id'] ?? '').toString().trim();
+      if (rid.isNotEmpty) _byRustdeskId[rid] = d;
+    }
+    _devicesLoaded = true;
+  }
+
+  static Future<void> syncAliases(List<Map<String, dynamic>> devices) async {
+    for (final d in devices) {
+      final rid = (d['rustdesk_id'] ?? '').toString().trim();
+      final name = (d['name'] ?? '').toString().trim();
+      if (rid.isEmpty || name.isEmpty) continue;
+      try {
+        await bind.mainSetPeerAlias(id: rid, alias: name);
+      } catch (_) {}
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> refreshDevices() async {
+    final r = await _get('/v1/app/devices');
+    final j = jsonDecode(r.body) as Map<String, dynamic>;
+    final list = (j['devices'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    setDevices(list);
+    await syncAliases(list);
+    return list;
+  }
+
+  /// 最近记录列表点击连接时，用 rustdesk_id 找平台 device_id 并换取临时密码。
+  static Future<Map<String, dynamic>?> openForRustdeskId(String rid) async {
+    if (!_byRustdeskId.containsKey(rid) && !_devicesLoaded) {
+      await refreshDevices();
+    }
+    final d = _byRustdeskId[rid];
+    if (d == null) return null;
+    final r = await _post('/v1/devices/${d['id']}/rustdesk/open', const {}, auth: true);
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  static void clear() {
+    token = null;
+    displayName = null;
+    _byRustdeskId.clear();
+    _devicesLoaded = false;
+  }
 }
 
 Map<String, String> _headers({bool auth = false}) => {
@@ -82,8 +152,16 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   @override
   void initState() {
     super.initState();
+    _restoreThenLoad();
+  }
+
+  Future<void> _restoreThenLoad() async {
+    await MacRemoteSession.restore();
+    if (!mounted) return;
     if (MacRemoteSession.loggedIn) {
-      _loadDevices();
+      await _loadDevices();
+    } else {
+      setState(() {});
     }
   }
 
@@ -93,12 +171,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
       _error = null;
     });
     try {
-      final r = await _get('/v1/app/devices');
-      final j = jsonDecode(r.body) as Map<String, dynamic>;
-      final list = (j['devices'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+      final list = await MacRemoteSession.refreshDevices();
       if (!mounted) return;
       setState(() => _devices = list);
     } catch (e) {
@@ -136,6 +209,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
           MacRemoteSession.token = tj['access_token'] as String;
           MacRemoteSession.displayName =
               (tj['user'] as Map?)?['display_name'] as String?;
+          await MacRemoteSession.persist();
           if (!mounted) return;
           setState(() {
             _polling = false;
@@ -243,10 +317,11 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
                     icon: const Icon(Icons.refresh),
                   ),
                   TextButton(
-                    onPressed: () {
+                    onPressed: () async {
+                      MacRemoteSession.clear();
+                      await MacRemoteSession.persist();
+                      if (!mounted) return;
                       setState(() {
-                        MacRemoteSession.token = null;
-                        MacRemoteSession.displayName = null;
                         _devices = [];
                         _error = null;
                       });
