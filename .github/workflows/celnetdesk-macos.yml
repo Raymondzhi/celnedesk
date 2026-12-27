@@ -357,6 +357,14 @@ jobs:
           test -x "$MOUNT_DIR/CelnetDesk.app/Contents/MacOS/service"
           codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/CelnetDesk.app"
           echo "DMG code signature verification passed: $DMG"
+          if [ "$MACOS_P12_BASE64" = "" ]; then
+            # codesign verify alone did not catch two ad-hoc launch blockers:
+            # AMFI rejects restricted entitlements and hardened runtime rejects
+            # the ad-hoc nested frameworks. Actually execute the app.
+            APP_VERSION="$("$MOUNT_DIR/CelnetDesk.app/Contents/MacOS/CelnetDesk" --version)"
+            echo "App --version (ad-hoc launch smoke): $APP_VERSION"
+            test "$APP_VERSION" = "$VERSION"
+          fi
           if [ "$MACOS_P12_BASE64" != "" ]; then
             spctl --assess --type execute --verbose=2 "$MOUNT_DIR/CelnetDesk.app"
           else
