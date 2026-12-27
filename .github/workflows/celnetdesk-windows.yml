@@ -1,4 +1,4 @@
-name: CelneDesk Windows build
+name: CelnetDesk Windows build
 on:
   workflow_dispatch:
     inputs:
@@ -9,7 +9,7 @@ on:
       upload-tag:
         description: artifact tag
         type: string
-        default: celnedesk-test
+        default: celnetdesk-test
       publish-update-metadata:
         type: boolean
         default: false

@@ -1,4 +1,4 @@
-// CelneDesk: MacRemote 账号登录、平台设备列表、点击取临时密码并连接。
+// CelnetDesk: MacRemote 账号登录、平台设备列表、点击取临时密码并连接。
 import 'dart:async';
 import 'dart:convert';
 
@@ -240,7 +240,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
       _userCode = null;
     });
     try {
-      final start = await _post('/v1/app/auth/start', {'client_name': 'CelneDesk'});
+      final start = await _post('/v1/app/auth/start', {'client_name': 'CelnetDesk'});
       final sj = jsonDecode(start.body) as Map<String, dynamic>;
       final deviceCode = sj['device_code'] as String;
       final url = sj['verification_url'] as String;

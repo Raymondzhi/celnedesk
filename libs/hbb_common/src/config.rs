@@ -68,7 +68,7 @@ lazy_static::lazy_static! {
     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
     pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("".to_owned());
     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
-    pub static ref APP_NAME: RwLock<String> = RwLock::new("CelneDesk".to_owned());
+    pub static ref APP_NAME: RwLock<String> = RwLock::new("CelnetDesk".to_owned());
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
@@ -1387,7 +1387,7 @@ impl Config {
         )
         .unwrap_or_default();
         if v.is_empty() {
-            // CelneDesk: 预置 MacRemote 自建 RustDesk 服务器、Relay 与 Key。
+            // CelnetDesk: 预置 MacRemote 自建 RustDesk 服务器、Relay 与 Key。
             match k {
                 "custom-rendezvous-server" => return "8.138.41.192".to_owned(),
                 "relay-server" => return "8.138.41.192".to_owned(),
