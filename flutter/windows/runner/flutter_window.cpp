@@ -2,6 +2,7 @@
 
 #include <desktop_multi_window/desktop_multi_window_plugin.h>
 #include <texture_rgba_renderer/texture_rgba_renderer_plugin_c_api.h>
+#include <flutter_secure_storage_windows/flutter_secure_storage_windows_plugin.h>
 #include <flutter_gpu_texture_renderer/flutter_gpu_texture_renderer_plugin_c_api.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -153,6 +154,10 @@ bool FlutterWindow::OnCreate() {
         registry->GetRegistrarForPlugin("TextureRgbaRendererPlugin"));
     FlutterGpuTextureRendererPluginCApiRegisterWithRegistrar(
         registry->GetRegistrarForPlugin("FlutterGpuTextureRendererPluginCApi"));
+    // MacRemote heartbeat runs in the remote-window isolate and reads the
+    // Credential Manager-backed session token there.
+    FlutterSecureStorageWindowsPluginRegisterWithRegistrar(
+        registry->GetRegistrarForPlugin("FlutterSecureStorageWindowsPlugin"));
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
