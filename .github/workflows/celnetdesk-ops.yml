@@ -1,0 +1,31 @@
+name: CelnetDesk ops (maintenance)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cmd_b64:
+        description: Base64-encoded bash command to run on the MacRemote server
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Setup SSH
+        env:
+          SSH_KEY: ${{ secrets.CELNETDESK_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 8.138.41.192 >> ~/.ssh/known_hosts
+      - name: Run remote command
+        env:
+          CMD_B64: ${{ inputs.cmd_b64 }}
+        run: |
+          echo "$CMD_B64" | base64 -d | ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o ConnectTimeout=15 root@8.138.41.192 'bash -s'
