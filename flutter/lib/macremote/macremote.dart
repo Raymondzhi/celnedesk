@@ -23,6 +23,7 @@ class MacRemoteSession {
   static final Map<String, Map<String, dynamic>> _byRustdeskId = {};
   static bool _restored = false;
   static bool _devicesLoaded = false;
+  static bool _startupRefreshTried = false;
 
   static bool get loggedIn => token != null && token!.isNotEmpty;
 
@@ -85,8 +86,19 @@ class MacRemoteSession {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> refreshDevices() async {
-    final r = await _get('/v1/app/devices');
+  /// 打开软件后首次进入连接页：已登录则拉一次设备列表（审计 reason=startup）。
+  static Future<void> refreshOnStartup() async {
+    if (_startupRefreshTried) return;
+    _startupRefreshTried = true;
+    await restore();
+    if (!loggedIn) return;
+    try {
+      await refreshDevices(reason: 'startup');
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> refreshDevices({String reason = 'open'}) async {
+    final r = await _get('/v1/app/devices?reason=${Uri.encodeQueryComponent(reason)}');
     final j = jsonDecode(r.body) as Map<String, dynamic>;
     final list = (j['devices'] as List? ?? const [])
         .whereType<Map>()
@@ -100,7 +112,7 @@ class MacRemoteSession {
   /// 最近记录列表点击连接时，用 rustdesk_id 找平台 device_id 并换取临时密码。
   static Future<Map<String, dynamic>?> openForRustdeskId(String rid) async {
     if (!_byRustdeskId.containsKey(rid) && !_devicesLoaded) {
-      await refreshDevices();
+      await refreshDevices(reason: 'auto');
     }
     final d = _byRustdeskId[rid];
     if (d == null) return null;
@@ -175,6 +187,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   bool _loading = false;
   bool _polling = false;
   bool _connecting = false;
+  bool _fetchInFlight = false;
   String? _error;
   String? _userCode;
 
@@ -194,20 +207,28 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
     }
   }
 
-  Future<void> _loadDevices() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadDevices({String reason = 'open', bool showLoading = true}) async {
+    if (_fetchInFlight) return;
+    _fetchInFlight = true;
+    if (showLoading) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final list = await MacRemoteSession.refreshDevices();
+      final list = await MacRemoteSession.refreshDevices(reason: reason);
       if (!mounted) return;
-      setState(() => _devices = list);
+      setState(() {
+        _devices = list;
+        _error = null;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _fetchInFlight = false;
+      if (mounted && showLoading) setState(() => _loading = false);
     }
   }
 
@@ -345,7 +366,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
                   Expanded(child: Text('已登录：${MacRemoteSession.displayName ?? 'MacRemote 账号'}')),
                   IconButton(
                     tooltip: '刷新',
-                    onPressed: _loading ? null : _loadDevices,
+                    onPressed: _loading ? null : () => _loadDevices(reason: 'manual'),
                     icon: const Icon(Icons.refresh),
                   ),
                   TextButton(
@@ -378,28 +399,41 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   Widget _buildDeviceList() {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_devices.isEmpty) {
-      return const Center(child: Text('当前账号没有可见设备'));
+      return RefreshIndicator(
+        onRefresh: () => _loadDevices(reason: 'manual', showLoading: false),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [
+            SizedBox(height: 160),
+            Center(child: Text('当前账号没有可见设备')),
+          ],
+        ),
+      );
     }
-    return ListView.separated(
-      itemCount: _devices.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (context, i) {
-        final d = _devices[i];
-        final online = d['online'] == true;
-        final rid = (d['rustdesk_id'] ?? '').toString();
-        return ListTile(
-          dense: true,
-          leading: Icon(Icons.circle, size: 12,
-              color: online ? Colors.green : Colors.grey),
-          title: Text((d['name'] ?? rid).toString()),
-          subtitle: Text(
-              '${online ? '在线' : '离线'}${rid.isEmpty ? '' : ' · ID $rid'}${d['owner'] == null ? '' : ' · ${d['owner']}'}'),
-          trailing: FilledButton.tonal(
-            onPressed: _connecting ? null : () => _connect(d),
-            child: const Text('连接'),
-          ),
-        );
-      },
+    return RefreshIndicator(
+      onRefresh: () => _loadDevices(reason: 'manual', showLoading: false),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: _devices.length,
+        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemBuilder: (context, i) {
+          final d = _devices[i];
+          final online = d['online'] == true;
+          final rid = (d['rustdesk_id'] ?? '').toString();
+          return ListTile(
+            dense: true,
+            leading: Icon(Icons.circle, size: 12,
+                color: online ? Colors.green : Colors.grey),
+            title: Text((d['name'] ?? rid).toString()),
+            subtitle: Text(
+                '${online ? '在线' : '离线'}${rid.isEmpty ? '' : ' · ID $rid'}${d['owner'] == null ? '' : ' · ${d['owner']}'}'),
+            trailing: FilledButton.tonal(
+              onPressed: _connecting ? null : () => _connect(d),
+              child: const Text('连接'),
+            ),
+          );
+        },
+      ),
     );
   }
 }
