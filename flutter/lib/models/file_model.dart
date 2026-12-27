@@ -6,6 +6,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/utils/download_paths.dart';
 import 'package:flutter_hbb/utils/event_loop.dart';
+import 'package:flutter_hbb/macremote/macremote.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as path;
 import 'package:flutter_hbb/web/dummy.dart'
@@ -73,7 +74,8 @@ class FileModel {
     getSessionID = () => parent.target!.sessionId;
     getDialogManager = () => parent.target?.dialogManager;
     fileFetcher = FileFetcher(getSessionID);
-    jobController = JobController(getSessionID, getDialogManager);
+    jobController = JobController(getSessionID, getDialogManager,
+        getPeerId: () => parent.target?.id ?? '');
     localController = FileController(
         isLocal: true,
         getSessionID: getSessionID,
@@ -1057,11 +1059,25 @@ class JobController {
   bool? _transferConflictRememberOverrideConfirm;
   final GetSessionID getSessionID;
   final GetDialogManager getDialogManager;
+  final String Function()? getPeerId;
+  final Set<int> _telemetryReported = {};
   SessionID get sessionId => getSessionID();
   OverlayDialogManager? get alogManager => getDialogManager();
   int _lastTimeShowMsgbox = DateTime.now().millisecondsSinceEpoch;
 
-  JobController(this.getSessionID, this.getDialogManager);
+  JobController(this.getSessionID, this.getDialogManager, {this.getPeerId});
+
+  void _reportTransfer(JobProgress job, String result) {
+    if (job.type != JobType.transfer) return;
+    if (!_telemetryReported.add(job.id)) return;
+    MacRemoteSession.reportSessionEvent('file_transfer', {
+      'direction': job.isRemoteToLocal ? 'download' : 'upload',
+      'file_name': job.fileName,
+      'size': job.totalSize,
+      'result': result,
+      if (job.err.isNotEmpty) 'error': job.err,
+    }, rustdeskId: getPeerId?.call() ?? '');
+  }
 
   int getJob(int id) {
     return jobTable.indexWhere((element) => element.id == id);
@@ -1227,6 +1243,7 @@ class JobController {
     if (job.state == JobState.done || job.state == JobState.error) {
       unregisterTransferConflictJob(id);
     }
+    _reportTransfer(job, job.state == JobState.done ? 'ok' : 'error');
     if (job.type == JobType.deleteDir) {
       return job.state == JobState.done;
     } else {
@@ -1271,6 +1288,7 @@ class JobController {
       if (job.state == JobState.done || job.state == JobState.error) {
         unregisterTransferConflictJob(job.id);
       }
+      _reportTransfer(job, job.state == JobState.done ? 'ok' : 'error');
     } else {
       unregisterTransferConflictJob(id);
     }

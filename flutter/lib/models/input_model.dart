@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:get/get.dart';
+import 'package:flutter_hbb/macremote/macremote.dart';
 
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
@@ -1342,6 +1343,7 @@ class InputModel {
   void inputKey(String name, {bool? down, bool? press}) {
     if (!keyboardPerm) return;
     if (isViewCamera) return;
+    MacRemoteSession.noteInputActivity(id, key: true);
     bind.sessionInputKey(
         sessionId: sessionId,
         name: name,
@@ -1430,6 +1432,7 @@ class InputModel {
 
   /// Modify the given modifier map [evt] based on current modifier key status.
   Map<String, dynamic> modify(Map<String, dynamic> evt) {
+    MacRemoteSession.noteInputActivity(id, mouse: true);
     if (ctrl) evt['ctrl'] = 'true';
     if (shift) evt['shift'] = 'true';
     if (alt) evt['alt'] = 'true';

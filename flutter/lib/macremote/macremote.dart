@@ -27,6 +27,9 @@ class MacRemoteSession {
   static bool _devicesLoaded = false;
   static bool _startupRefreshTried = false;
   static final Map<String, Timer> _sessionTimers = {};
+  static final Map<String, String> _peerSessions = {};
+  static final Map<String, List<int>> _inputCounters = {};
+  static Timer? _inputFlushTimer;
 
   static bool get loggedIn => token != null && token!.isNotEmpty;
 
@@ -121,20 +124,27 @@ class MacRemoteSession {
     if (d == null) return null;
     final r = await _post('/v1/devices/${d['id']}/rustdesk/open', const {}, auth: true);
     final credential = jsonDecode(r.body) as Map<String, dynamic>;
-    startSessionWatch('${d['id']}', '${credential['rustdesk_id'] ?? rid}');
+    startSessionWatch('${d['id']}', '${credential['rustdesk_id'] ?? rid}',
+        sessionId: credential['session_id'] as String?);
     return credential;
   }
 
   /// 会话期间每 30 秒向平台报一次心跳；远端会话页退出后自动调 close。
   /// 用 RustDesk 的 ConnectionTypeState 判断当前是否还有该 peer 的远程页。
-  static void startSessionWatch(String deviceId, String rustdeskId) {
+  static void startSessionWatch(String deviceId, String rustdeskId,
+      {String? sessionId}) {
     if (deviceId.isEmpty || rustdeskId.isEmpty) return;
+    if (sessionId != null && sessionId.isNotEmpty) {
+      _peerSessions[rustdeskId] = sessionId;
+    }
     final key = '$deviceId|$rustdeskId';
     _sessionTimers.remove(key)?.cancel();
     _sessionTimers[key] = Timer.periodic(const Duration(seconds: 30), (timer) async {
       if (!Get.isRegistered<ConnectionType>(tag: ConnectionTypeState.tag(rustdeskId))) {
         timer.cancel();
         _sessionTimers.remove(key);
+        _peerSessions.remove(rustdeskId);
+        _inputCounters.remove(rustdeskId);
         try {
           await _post('/v1/devices/$deviceId/rustdesk/close', const {}, auth: true);
         } catch (_) {}
@@ -148,11 +158,49 @@ class MacRemoteSession {
     });
   }
 
+  /// 单条操作事件上报（连接/断开由服务端自动记录，其余由客户端埋点）。
+  static void reportSessionEvent(String kind, Map<String, dynamic> detail,
+      {String? rustdeskId, String? sessionId}) {
+    final sid = sessionId ?? (rustdeskId == null ? null : _peerSessions[rustdeskId]);
+    if (sid == null || sid.isEmpty) return;
+    unawaited(_post('/v1/app/session-events',
+        {'session_id': sid, 'events': [{'kind': kind, 'detail': detail}]},
+        auth: true).then((_) {}, onError: (_) {}));
+  }
+
+  /// 只记输入活动计数（不记按键内容）；每 30 秒聚合上报一次。
+  static void noteInputActivity(String rustdeskId, {bool key = false, bool mouse = false}) {
+    if (!_peerSessions.containsKey(rustdeskId)) return;
+    final c = _inputCounters.putIfAbsent(rustdeskId, () => [0, 0]);
+    if (key) c[0]++;
+    if (mouse) c[1]++;
+    _inputFlushTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      final snap = Map<String, List<int>>.fromEntries(
+          _inputCounters.entries.map((e) => MapEntry(e.key, List<int>.from(e.value))));
+      _inputCounters.clear();
+      for (final e in snap.entries) {
+        if (e.value[0] + e.value[1] == 0) continue;
+        if (!Get.isRegistered<ConnectionType>(tag: ConnectionTypeState.tag(e.key))) continue;
+        reportSessionEvent('input_activity',
+            {'keys': e.value[0], 'mouse': e.value[1], 'window_seconds': 30},
+            rustdeskId: e.key);
+      }
+      if (_inputCounters.isEmpty) {
+        _inputFlushTimer?.cancel();
+        _inputFlushTimer = null;
+      }
+    });
+  }
+
   static void clear() {
     for (final timer in _sessionTimers.values) {
       timer.cancel();
     }
     _sessionTimers.clear();
+    _peerSessions.clear();
+    _inputCounters.clear();
+    _inputFlushTimer?.cancel();
+    _inputFlushTimer = null;
     token = null;
     displayName = null;
     _byRustdeskId.clear();
@@ -370,7 +418,8 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
       final password = j['password'] as String;
       if (!mounted) return;
       final pageContext = widget.pageContext;
-      MacRemoteSession.startSessionWatch(id, rid);
+      MacRemoteSession.startSessionWatch(id, rid,
+          sessionId: j['session_id'] as String?);
       Navigator.of(context).pop();
       await connect(pageContext, rid, password: password);
     } catch (e) {
