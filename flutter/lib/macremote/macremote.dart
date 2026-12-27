@@ -4,12 +4,10 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../common.dart' show connect;
-import '../common/shared_state.dart';
 import '../models/platform_model.dart';
 
 const _macRemoteDefaultBase = 'https://macremote.daanplus.cn';
@@ -124,38 +122,74 @@ class MacRemoteSession {
     if (d == null) return null;
     final r = await _post('/v1/devices/${d['id']}/rustdesk/open', const {}, auth: true);
     final credential = jsonDecode(r.body) as Map<String, dynamic>;
-    startSessionWatch('${d['id']}', '${credential['rustdesk_id'] ?? rid}',
+    await startSessionWatch('${d['id']}', '${credential['rustdesk_id'] ?? rid}',
         sessionId: credential['session_id'] as String?);
     return credential;
   }
 
-  /// 会话期间每 30 秒向平台报一次心跳；远端会话页退出后自动调 close。
-  /// 用 RustDesk 的 ConnectionTypeState 判断当前是否还有该 peer 的远程页。
-  static void startSessionWatch(String deviceId, String rustdeskId,
-      {String? sessionId}) {
+  static String _activeKey(String rustdeskId) => 'macremote_active_session_$rustdeskId';
+
+  /// 记录本次 MacRemote 远程会话。macOS/Windows 的远程桌面是独立 Flutter
+  /// 引擎（独立 Dart isolate），静态变量不共享；把映射写入 local option，
+  /// 由实际 RemotePage 所在 isolate 启动/停止心跳。
+  static Future<void> startSessionWatch(String deviceId, String rustdeskId,
+      {String? sessionId}) async {
     if (deviceId.isEmpty || rustdeskId.isEmpty) return;
     if (sessionId != null && sessionId.isNotEmpty) {
       _peerSessions[rustdeskId] = sessionId;
     }
-    final key = '$deviceId|$rustdeskId';
-    _sessionTimers.remove(key)?.cancel();
-    _sessionTimers[key] = Timer.periodic(const Duration(seconds: 30), (timer) async {
-      if (!Get.isRegistered<ConnectionType>(tag: ConnectionTypeState.tag(rustdeskId))) {
-        timer.cancel();
-        _sessionTimers.remove(key);
-        _peerSessions.remove(rustdeskId);
-        _inputCounters.remove(rustdeskId);
-        try {
-          await _post('/v1/devices/$deviceId/rustdesk/close', const {}, auth: true);
-        } catch (_) {}
-        return;
-      }
+    await bind.mainSetLocalOption(
+        key: _activeKey(rustdeskId),
+        value: jsonEncode({'device_id': deviceId, 'session_id': sessionId ?? ''}));
+  }
+
+  /// RemotePage 所在 isolate 初始化时调用：读映射、恢复 token 并启动 30s 心跳。
+  static Future<void> onRemotePageOpened(String rustdeskId) async {
+    if (rustdeskId.isEmpty || _sessionTimers.containsKey(rustdeskId)) return;
+    final raw = bind.mainGetLocalOption(key: _activeKey(rustdeskId));
+    if (raw.isEmpty) return;
+    Map<String, dynamic> info;
+    try {
+      info = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final deviceId = (info['device_id'] ?? '').toString();
+    final sessionId = (info['session_id'] ?? '').toString();
+    if (deviceId.isEmpty) return;
+    await restore();
+    if (token == null || token!.isEmpty) return;
+    if (bind.mainGetLocalOption(key: _activeKey(rustdeskId)).isEmpty) return;
+    if (sessionId.isNotEmpty) _peerSessions[rustdeskId] = sessionId;
+    _sessionTimers[rustdeskId] =
+        Timer.periodic(const Duration(seconds: 30), (_) async {
       try {
         await _post('/v1/devices/$deviceId/rustdesk/heartbeat', const {}, auth: true);
       } catch (_) {
         // 网络偶发失败不立刻关闭；服务端 150 秒无心跳会清理。
       }
     });
+    try {
+      await _post('/v1/devices/$deviceId/rustdesk/heartbeat', const {}, auth: true);
+    } catch (_) {}
+  }
+
+  /// RemotePage dispose 时调用：停心跳、rustdesk.close、清理会话映射。
+  static void stopSessionWatchForPeer(String rustdeskId) {
+    _sessionTimers.remove(rustdeskId)?.cancel();
+    _inputCounters.remove(rustdeskId);
+    final raw = bind.mainGetLocalOption(key: _activeKey(rustdeskId));
+    if (raw.isEmpty) return;
+    String deviceId = '';
+    try {
+      final info = jsonDecode(raw) as Map<String, dynamic>;
+      deviceId = (info['device_id'] ?? '').toString();
+    } catch (_) {}
+    unawaited(bind.mainSetLocalOption(key: _activeKey(rustdeskId), value: ''));
+    _peerSessions.remove(rustdeskId);
+    if (deviceId.isEmpty) return;
+    unawaited(_post('/v1/devices/$deviceId/rustdesk/close', const {}, auth: true)
+        .then((_) {}, onError: (_) {}));
   }
 
   /// 单条操作事件上报（连接/断开由服务端自动记录，其余由客户端埋点）。
@@ -180,7 +214,6 @@ class MacRemoteSession {
       _inputCounters.clear();
       for (final e in snap.entries) {
         if (e.value[0] + e.value[1] == 0) continue;
-        if (!Get.isRegistered<ConnectionType>(tag: ConnectionTypeState.tag(e.key))) continue;
         reportSessionEvent('input_activity',
             {'keys': e.value[0], 'mouse': e.value[1], 'window_seconds': 30},
             rustdeskId: e.key);
@@ -273,6 +306,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   String? _userCode;
   final TextEditingController _usernameCtrl = TextEditingController();
   final TextEditingController _passwordCtrl = TextEditingController();
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -284,6 +318,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   void dispose() {
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -418,8 +453,9 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
       final password = j['password'] as String;
       if (!mounted) return;
       final pageContext = widget.pageContext;
-      MacRemoteSession.startSessionWatch(id, rid,
+      await MacRemoteSession.startSessionWatch(id, rid,
           sessionId: j['session_id'] as String?);
+      if (!mounted) return;
       Navigator.of(context).pop();
       await connect(pageContext, rid, password: password);
     } catch (e) {
@@ -556,11 +592,34 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
                       setState(() {
                         _devices = [];
                         _error = null;
+                        _searchCtrl.clear();
                       });
                     },
                     child: const Text('退出'),
                   ),
                 ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    hintText: '搜索设备名称 / 备注 / 设备号 / 负责人',
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    suffixIcon: _searchCtrl.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清除搜索',
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() {});
+                            },
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 const Divider(),
                 Expanded(child: _buildDeviceList()),
               ],
@@ -575,16 +634,33 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
     );
   }
 
+  List<Map<String, dynamic>> _filteredDevices() {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    if (query.isEmpty) return _devices;
+    final terms = query.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+    return _devices.where((d) {
+      final hay = [
+        d['name'], d['remote_note'], d['rustdesk_id'], d['id'], d['owner'],
+        d['purpose'], d['location'], d['model'], d['os_version'],
+      ].map((v) => (v ?? '').toString().toLowerCase()).join(' ');
+      return terms.every(hay.contains);
+    }).toList();
+  }
+
   Widget _buildDeviceList() {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_devices.isEmpty) {
+    final shown = _filteredDevices();
+    if (shown.isEmpty) {
+      final query = _searchCtrl.text.trim();
       return RefreshIndicator(
         onRefresh: () => _loadDevices(reason: 'manual', showLoading: false),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          children: const [
-            SizedBox(height: 160),
-            Center(child: Text('当前账号没有可见设备')),
+          children: [
+            const SizedBox(height: 160),
+            Center(
+              child: Text(query.isEmpty ? '当前账号没有可见设备' : '没有匹配“$query”的设备'),
+            ),
           ],
         ),
       );
@@ -593,10 +669,10 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
       onRefresh: () => _loadDevices(reason: 'manual', showLoading: false),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _devices.length,
+        itemCount: shown.length,
         separatorBuilder: (_, __) => const Divider(height: 1),
         itemBuilder: (context, i) {
-          final d = _devices[i];
+          final d = shown[i];
           final online = d['online'] == true;
           final rid = (d['rustdesk_id'] ?? '').toString();
           return ListTile(
