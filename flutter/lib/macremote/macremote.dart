@@ -4,10 +4,12 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../common.dart' show connect;
+import '../common/shared_state.dart';
 import '../models/platform_model.dart';
 
 const _macRemoteDefaultBase = 'https://macremote.daanplus.cn';
@@ -24,6 +26,7 @@ class MacRemoteSession {
   static bool _restored = false;
   static bool _devicesLoaded = false;
   static bool _startupRefreshTried = false;
+  static final Map<String, Timer> _sessionTimers = {};
 
   static bool get loggedIn => token != null && token!.isNotEmpty;
 
@@ -117,10 +120,39 @@ class MacRemoteSession {
     final d = _byRustdeskId[rid];
     if (d == null) return null;
     final r = await _post('/v1/devices/${d['id']}/rustdesk/open', const {}, auth: true);
-    return jsonDecode(r.body) as Map<String, dynamic>;
+    final credential = jsonDecode(r.body) as Map<String, dynamic>;
+    startSessionWatch('${d['id']}', '${credential['rustdesk_id'] ?? rid}');
+    return credential;
+  }
+
+  /// 会话期间每 30 秒向平台报一次心跳；远端会话页退出后自动调 close。
+  /// 用 RustDesk 的 ConnectionTypeState 判断当前是否还有该 peer 的远程页。
+  static void startSessionWatch(String deviceId, String rustdeskId) {
+    if (deviceId.isEmpty || rustdeskId.isEmpty) return;
+    final key = '$deviceId|$rustdeskId';
+    _sessionTimers.remove(key)?.cancel();
+    _sessionTimers[key] = Timer.periodic(const Duration(seconds: 30), (timer) async {
+      if (!Get.isRegistered<ConnectionType>(tag: ConnectionTypeState.tag(rustdeskId))) {
+        timer.cancel();
+        _sessionTimers.remove(key);
+        try {
+          await _post('/v1/devices/$deviceId/rustdesk/close', const {}, auth: true);
+        } catch (_) {}
+        return;
+      }
+      try {
+        await _post('/v1/devices/$deviceId/rustdesk/heartbeat', const {}, auth: true);
+      } catch (_) {
+        // 网络偶发失败不立刻关闭；服务端 150 秒无心跳会清理。
+      }
+    });
   }
 
   static void clear() {
+    for (final timer in _sessionTimers.values) {
+      timer.cancel();
+    }
+    _sessionTimers.clear();
     token = null;
     displayName = null;
     _byRustdeskId.clear();
@@ -188,13 +220,23 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
   bool _polling = false;
   bool _connecting = false;
   bool _fetchInFlight = false;
+  bool _passwordLoggingIn = false;
   String? _error;
   String? _userCode;
+  final TextEditingController _usernameCtrl = TextEditingController();
+  final TextEditingController _passwordCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _restoreThenLoad();
+  }
+
+  @override
+  void dispose() {
+    _usernameCtrl.dispose();
+    _passwordCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _restoreThenLoad() async {
@@ -229,6 +271,40 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
     } finally {
       _fetchInFlight = false;
       if (mounted && showLoading) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _passwordLogin() async {
+    if (_passwordLoggingIn || _polling) return;
+    final username = _usernameCtrl.text.trim();
+    final password = _passwordCtrl.text;
+    if (username.isEmpty || password.isEmpty) {
+      setState(() => _error = '请输入云枢账号和密码');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _passwordLoggingIn = true;
+      _error = null;
+    });
+    try {
+      final r = await _post('/v1/app/auth/password',
+          {'username': username, 'password': password});
+      final j = jsonDecode(r.body) as Map<String, dynamic>;
+      MacRemoteSession.token = j['access_token'] as String;
+      MacRemoteSession.displayName =
+          (j['user'] as Map?)?['display_name'] as String?;
+      await MacRemoteSession.persist();
+      _passwordCtrl.clear(); // 不持久化密码；成功后立即清掉输入框内容
+      if (!mounted) return;
+      setState(() => _passwordLoggingIn = false);
+      await _loadDevices();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _passwordLoggingIn = false;
+        _error = '$e';
+      });
     }
   }
 
@@ -294,6 +370,7 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
       final password = j['password'] as String;
       if (!mounted) return;
       final pageContext = widget.pageContext;
+      MacRemoteSession.startSessionWatch(id, rid);
       Navigator.of(context).pop();
       await connect(pageContext, rid, password: password);
     } catch (e) {
@@ -336,30 +413,83 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              if (!loggedIn) ...[
-                const Text('使用你的 MacRemote 账号查看有权限的设备。连接时会自动获取本次临时密码，操作会记入平台审计。'),
-                const SizedBox(height: 16),
-                if (_polling) ...[
-                  Row(children: [
-                    const SizedBox(width: 18, height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2)),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(_userCode == null
-                          ? '正在打开浏览器...'
-                          : '请在浏览器中确认授权（授权码 $_userCode）'),
+              if (!loggedIn)
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text('使用你的云枢账号登录 MacRemote；连接时会自动获取本次临时密码，操作会记入平台审计。'),
+                        const SizedBox(height: 12),
+                        if (_polling) ...[
+                          Row(children: [
+                            const SizedBox(width: 18, height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(_userCode == null
+                                  ? '正在打开浏览器...'
+                                  : '请在浏览器中确认授权（授权码 $_userCode）'),
+                            ),
+                          ]),
+                          const SizedBox(height: 8),
+                          const Text('同意授权后回到本窗口即可，无需再点其他按钮。',
+                              style: TextStyle(color: Colors.grey)),
+                        ] else ...[
+                          TextField(
+                            controller: _usernameCtrl,
+                            enabled: !_passwordLoggingIn,
+                            autocorrect: false,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: '云枢账号',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _passwordCtrl,
+                            enabled: !_passwordLoggingIn,
+                            obscureText: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => _passwordLogin(),
+                            decoration: const InputDecoration(
+                              labelText: '密码',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            onPressed: _passwordLoggingIn ? null : _passwordLogin,
+                            icon: const Icon(Icons.login),
+                            label: Text(_passwordLoggingIn ? '登录中...' : '账号密码登录'),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            const Expanded(child: Divider()),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 8),
+                              child: Text('或', style: TextStyle(color: Colors.grey)),
+                            ),
+                            const Expanded(child: Divider()),
+                          ]),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _passwordLoggingIn ? null : _login,
+                            icon: const Icon(Icons.open_in_browser),
+                            label: const Text('浏览器设备码授权（备用）'),
+                          ),
+                        ],
+                      ],
                     ),
-                  ]),
-                  const SizedBox(height: 8),
-                  const Text('同意授权后回到本窗口即可，无需再点其他按钮。',
-                      style: TextStyle(color: Colors.grey)),
-                ] else
-                  FilledButton.icon(
-                    onPressed: _login,
-                    icon: const Icon(Icons.login),
-                    label: const Text('登录 MacRemote'),
                   ),
-              ] else ...[
+                )
+              else ...[
                 Row(children: [
                   const Icon(Icons.person_outline, size: 18),
                   const SizedBox(width: 6),
