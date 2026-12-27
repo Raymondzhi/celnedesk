@@ -7,6 +7,7 @@ import desktop_multi_window
 import desktop_drop
 import device_info_plus
 import flutter_custom_cursor
+import flutter_secure_storage_darwin
 import package_info_plus
 import path_provider_foundation
 import screen_retriever
@@ -76,6 +77,10 @@ class MainFlutterWindow: NSWindow {
             DesktopDropPlugin.register(with: controller.registrar(forPlugin: "DesktopDropPlugin"))
             DeviceInfoPlusMacosPlugin.register(with: controller.registrar(forPlugin: "DeviceInfoPlusMacosPlugin"))
             FlutterCustomCursorPlugin.register(with: controller.registrar(forPlugin: "FlutterCustomCursorPlugin"))
+            // MacRemote heartbeat runs in the remote-window isolate and also reads the
+            // Keychain-backed session token there; register secure storage for child engines.
+            FlutterSecureStorageDarwinPlugin.register(
+                with: controller.registrar(forPlugin: "FlutterSecureStorageDarwinPlugin"))
             FPPPackageInfoPlusPlugin.register(with: controller.registrar(forPlugin: "FPPPackageInfoPlusPlugin"))
             PathProviderPlugin.register(with: controller.registrar(forPlugin: "PathProviderPlugin"))
             SqflitePlugin.register(with: controller.registrar(forPlugin: "SqflitePlugin"))
