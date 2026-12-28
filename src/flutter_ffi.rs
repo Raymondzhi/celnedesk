@@ -2804,6 +2804,11 @@ pub fn main_get_common(key: String) -> String {
         return ui_interface::is_permanent_password_set().to_string();
     } else if key == "local-permanent-password-set" {
         return ui_interface::is_local_permanent_password_set().to_string();
+    } else if let Some(payload) = key.strip_prefix("celnetdesk-verify-update-manifest:") {
+        return match crate::update_metadata::verify_celnetdesk_update_manifest_payload(payload) {
+            Ok(()) => "ok".to_owned(),
+            Err(e) => format!("error:{e}"),
+        };
     } else {
         if key.starts_with("download-data-") {
             let id = key.replace("download-data-", "");

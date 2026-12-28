@@ -27,6 +27,15 @@ const METADATA_SCHEMA_VERSION: u32 = 1;
 const SIGNATURE_SCHEMA_VERSION: u32 = 1;
 const SIGNATURE_ALGORITHM: &str = "ed25519";
 
+// CelnetDesk's own update manifest (latest.json) signing key. Its private key
+// is held separately from the RustDesk update key and never shipped in the app.
+const CELNETDESK_UPDATE_MANIFEST_KEY_ID: &str = "celnetdesk-2026-12";
+const CELNETDESK_UPDATE_MANIFEST_CONTEXT: &[u8] = b"CelnetDesk update manifest v1\n";
+const CELNETDESK_UPDATE_MANIFEST_PUBLIC_KEY: [u8; 32] = [
+    37, 165, 189, 2, 157, 226, 248, 70, 121, 145, 190, 119, 204, 226, 55, 209, 234, 193, 123,
+    120, 235, 147, 182, 238, 11, 215, 122, 101, 167, 131, 214, 165,
+];
+
 const TRUSTED_UPDATE_KEYS: &[TrustedUpdateKey] = &[TrustedUpdateKey {
     key_id: "2026-ed25519-main",
     algorithm: SIGNATURE_ALGORITHM,
@@ -167,6 +176,70 @@ pub(crate) fn verify_update_metadata(
             trusted_keys: TRUSTED_UPDATE_KEYS,
         },
     )
+}
+
+#[derive(Deserialize)]
+struct CelnetDeskUpdateSignature {
+    schema_version: u32,
+    algorithm: String,
+    key_id: String,
+    signature: String,
+}
+
+pub(crate) fn verify_celnetdesk_update_manifest(
+    manifest_bytes: &[u8],
+    signature_bytes: &[u8],
+) -> ResultType<()> {
+    let signature_doc: CelnetDeskUpdateSignature = serde_json::from_slice(signature_bytes)
+        .context("invalid CelnetDesk update signature JSON")?;
+    if signature_doc.schema_version != SIGNATURE_SCHEMA_VERSION {
+        return Err(anyhow!("unsupported CelnetDesk update signature schema version"));
+    }
+    if signature_doc.algorithm != SIGNATURE_ALGORITHM {
+        return Err(anyhow!("unsupported CelnetDesk update signature algorithm"));
+    }
+    if signature_doc.key_id != CELNETDESK_UPDATE_MANIFEST_KEY_ID {
+        return Err(anyhow!("unsupported CelnetDesk update signature key id"));
+    }
+    let decoded = STANDARD
+        .decode(signature_doc.signature.as_str())
+        .context("invalid CelnetDesk update signature base64")?;
+    if decoded.len() != 64 || STANDARD.encode(&decoded) != signature_doc.signature {
+        return Err(anyhow!("invalid CelnetDesk update signature length or encoding"));
+    }
+    let mut signature_bytes_array = [0u8; 64];
+    signature_bytes_array.copy_from_slice(&decoded);
+    let signature = Signature::from_bytes(&signature_bytes_array)
+        .map_err(|_| anyhow!("invalid CelnetDesk update signature bytes"))?;
+    init_sodiumoxide()?;
+    let mut signed_bytes =
+        Vec::with_capacity(CELNETDESK_UPDATE_MANIFEST_CONTEXT.len() + manifest_bytes.len());
+    signed_bytes.extend_from_slice(CELNETDESK_UPDATE_MANIFEST_CONTEXT);
+    signed_bytes.extend_from_slice(manifest_bytes);
+    if !verify_detached(
+        &signature,
+        &signed_bytes,
+        &PublicKey(CELNETDESK_UPDATE_MANIFEST_PUBLIC_KEY),
+    ) {
+        return Err(anyhow!("invalid CelnetDesk update manifest signature"));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_celnetdesk_update_manifest_payload(payload: &str) -> ResultType<()> {
+    let (manifest_b64, signature_b64) = payload
+        .split_once('.')
+        .ok_or_else(|| anyhow!("invalid CelnetDesk update manifest verification payload"))?;
+    if signature_b64.contains('.') {
+        return Err(anyhow!("invalid CelnetDesk update manifest verification payload"));
+    }
+    let manifest_bytes = STANDARD
+        .decode(manifest_b64)
+        .context("invalid CelnetDesk update manifest base64")?;
+    let signature_bytes = STANDARD
+        .decode(signature_b64)
+        .context("invalid CelnetDesk update signature base64")?;
+    verify_celnetdesk_update_manifest(&manifest_bytes, &signature_bytes)
 }
 
 fn validate_signature_schema(signature: &UpdateSignature) -> ResultType<()> {

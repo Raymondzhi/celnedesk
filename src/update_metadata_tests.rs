@@ -206,3 +206,29 @@ fn verifies_metadata_generated_by_python_release_script_fixture() {
 
 #[path = "update_metadata/offline_tests.rs"]
 mod offline_tests;
+
+#[test]
+fn celnetdesk_update_manifest_signature_roundtrip() {
+    const MANIFEST: &[u8] = include_bytes!("update_metadata/celnetdesk_manifest_fixture.json");
+    const SIGNATURE: &[u8] =
+        include_bytes!("update_metadata/celnetdesk_manifest_fixture.sig.json");
+    verify_celnetdesk_update_manifest(MANIFEST, SIGNATURE)
+        .expect("valid CelnetDesk update manifest signature");
+
+    let mut tampered = MANIFEST.to_vec();
+    tampered[0] ^= 1;
+    assert!(verify_celnetdesk_update_manifest(&tampered, SIGNATURE).is_err());
+
+    let payload = format!(
+        "{}.{}",
+        STANDARD.encode(MANIFEST),
+        STANDARD.encode(SIGNATURE)
+    );
+    verify_celnetdesk_update_manifest_payload(&payload).expect("valid payload");
+    let bad_payload = format!(
+        "{}.{}",
+        STANDARD.encode(&tampered),
+        STANDARD.encode(SIGNATURE)
+    );
+    assert!(verify_celnetdesk_update_manifest_payload(&bad_payload).is_err());
+}

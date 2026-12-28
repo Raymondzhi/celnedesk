@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../common.dart' show connect;
 import '../models/platform_model.dart';
+import 'celnetdesk_update.dart';
 
 const _macRemoteDefaultBase = 'https://macremote.daanplus.cn';
 // 仅用于本地/测试构建：--dart-define=MACREMOTE_API_BASE=http://127.0.0.1:18080
@@ -94,6 +95,7 @@ class MacRemoteSession {
   static Future<void> refreshOnStartup() async {
     if (_startupRefreshTried) return;
     _startupRefreshTried = true;
+    unawaited(CelnetDeskUpdateService.instance.checkOnStartup());
     await restore();
     if (!loggedIn) return;
     try {
