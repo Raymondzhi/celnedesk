@@ -115,7 +115,9 @@ jobs:
             # the generated *.freezed.dart compiles against the same Flutter/freezed they resolve.
             bash .github/patches/apply_flutter_3.44_source_patches.sh
           fi
-          pushd flutter && flutter pub get --enforce-lockfile && popd
+          # CelnetDesk: fork-only direct deps (flutter_secure_storage/crypto) are not in upstream
+          # pubspec.lock; resolve them here as the app build does (verified by build72 CI).
+          pushd flutter && flutter pub get && popd
 
       - name: Run flutter rust bridge
         run: |
