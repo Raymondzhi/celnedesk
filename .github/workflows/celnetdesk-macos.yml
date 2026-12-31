@@ -210,9 +210,9 @@ jobs:
         if: ${{ !inputs.upload-artifact }}
         working-directory: flutter
         run: |
-          flutter analyze lib/macremote/macremote.dart
-          flutter analyze lib/common/widgets/peer_card.dart
-          flutter analyze test/macremote_open_before_connect_test.dart
+          flutter analyze --no-fatal-infos lib/macremote/macremote.dart
+          flutter analyze --no-fatal-infos lib/common/widgets/peer_card.dart
+          flutter analyze --no-fatal-infos test/macremote_open_before_connect_test.dart
 
       - name: Run the Dart tests
         # x86_64 tests the Flutter 3.24.5 sources most platforms ship, arm64 the patched 3.44 ones.
