@@ -206,6 +206,14 @@ jobs:
           name: ${{ matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
           path: ./
 
+      - name: Analyze changed Dart files
+        if: ${{ !inputs.upload-artifact }}
+        working-directory: flutter
+        run: |
+          flutter analyze lib/macremote/macremote.dart
+          flutter analyze lib/common/widgets/peer_card.dart
+          flutter analyze test/macremote_open_before_connect_test.dart
+
       - name: Run the Dart tests
         # x86_64 tests the Flutter 3.24.5 sources most platforms ship, arm64 the patched 3.44 ones.
         if: ${{ !inputs.upload-artifact }}
@@ -378,5 +386,3 @@ jobs:
           name: macos-${{ matrix.job.arch }}-dmg
           path: ./rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg
           if-no-files-found: error
-
-

@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -277,11 +278,21 @@ class MacRemoteSession {
     _inputCounters.clear();
     _inputFlushTimer?.cancel();
     _inputFlushTimer = null;
+    _openInFlight.clear();
+    _connectStarting.clear();
     token = null;
     displayName = null;
     _byRustdeskId.clear();
     _devicesLoaded = false;
   }
+}
+
+http.Client? _macRemoteTestHttpClient;
+
+/// 仅测试注入 HTTP client；生产保持为 null，使用 package:http 默认 client。
+@visibleForTesting
+void debugSetMacRemoteHttpClient(http.Client? client) {
+  _macRemoteTestHttpClient = client;
 }
 
 Map<String, String> _headers({bool auth = false}) => {
@@ -303,10 +314,14 @@ String _serverMessage(http.Response r) {
 
 Future<http.Response> _post(String path, Map<String, dynamic> body,
     {bool auth = false}) async {
-  final r = await http
-      .post(Uri.parse('$_macRemoteBase$path'),
-          headers: _headers(auth: auth), body: jsonEncode(body))
-      .timeout(const Duration(seconds: 20));
+  final uri = Uri.parse('$_macRemoteBase$path');
+  final headers = _headers(auth: auth);
+  final payload = jsonEncode(body);
+  final client = _macRemoteTestHttpClient;
+  final pending = client == null
+      ? http.post(uri, headers: headers, body: payload)
+      : client.post(uri, headers: headers, body: payload);
+  final r = await pending.timeout(const Duration(seconds: 20));
   if (r.statusCode < 200 || r.statusCode >= 300) {
     throw Exception(_serverMessage(r));
   }
@@ -314,9 +329,13 @@ Future<http.Response> _post(String path, Map<String, dynamic> body,
 }
 
 Future<http.Response> _get(String path) async {
-  final r = await http
-      .get(Uri.parse('$_macRemoteBase$path'), headers: _headers(auth: true))
-      .timeout(const Duration(seconds: 20));
+  final uri = Uri.parse('$_macRemoteBase$path');
+  final headers = _headers(auth: true);
+  final client = _macRemoteTestHttpClient;
+  final pending = client == null
+      ? http.get(uri, headers: headers)
+      : client.get(uri, headers: headers);
+  final r = await pending.timeout(const Duration(seconds: 20));
   if (r.statusCode < 200 || r.statusCode >= 300) {
     throw Exception(_serverMessage(r));
   }
