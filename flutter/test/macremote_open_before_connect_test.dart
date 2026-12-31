@@ -94,9 +94,9 @@ void main() {
     stopwatch.stop();
     expect(posts, 1);
     expect(results, everyElement(isNotNull));
-    expect(results[0]!['rustdesk_id'], '442027705');
-    expect(results[0]!['password'], 'new-secret');
-    expect(results[1]!['password'], 'new-secret');
+    expect(results[0]?['rustdesk_id'], '442027705');
+    expect(results[0]?['password'], 'new-secret');
+    expect(results[1]?['password'], 'new-secret');
     expect(stopwatch.elapsed, greaterThanOrEqualTo(const Duration(seconds: 3)));
 
     final saved = binding.localOptions.single;

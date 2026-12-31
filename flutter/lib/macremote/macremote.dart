@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -68,8 +67,8 @@ class MacRemoteSession {
     if (n == null || n.isEmpty) {
       n = bind.mainGetLocalOption(key: 'macremote_display_name');
     }
-    if (t != null && t.isNotEmpty) token = t;
-    if (n != null && n.isNotEmpty) displayName = n;
+    if (t.isNotEmpty) token = t;
+    if (n.isNotEmpty) displayName = n;
   }
 
   static Future<void> persist() async {
