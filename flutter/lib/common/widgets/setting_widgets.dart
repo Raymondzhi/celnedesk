@@ -2,6 +2,7 @@ import 'package:debounce_throttle/debounce_throttle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/remote_quality_presets.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
@@ -148,34 +149,67 @@ customImageQualityWidget(
 }
 
 customImageQualitySetting() {
-  final qualityKey = 'custom_image_quality';
-  final fpsKey = 'custom-fps';
+  final qualityKey = kCustomImageQualityOptionKey;
+  final fpsKey = kCustomFpsOptionKey;
 
-  final initQuality =
-      (double.tryParse(bind.mainGetUserDefaultOption(key: qualityKey)) ??
-          kDefaultQuality);
-  final isQuanlityFixed = isOptionFixed(qualityKey);
-  final initFps =
-      (double.tryParse(bind.mainGetUserDefaultOption(key: fpsKey)) ??
-          kDefaultFps);
-  final isFpsFixed = isOptionFixed(fpsKey);
+  return StatefulBuilder(builder: (context, setState) {
+    final initQuality =
+        (double.tryParse(bind.mainGetUserDefaultOption(key: qualityKey)) ??
+            kDefaultQuality);
+    final isQuanlityFixed = isOptionFixed(qualityKey);
+    final initFps =
+        (double.tryParse(bind.mainGetUserDefaultOption(key: fpsKey)) ??
+            kDefaultFps);
+    final isFpsFixed = isOptionFixed(fpsKey);
+    final presetEnabled = !isQuanlityFixed && !isFpsFixed;
 
-  return customImageQualityWidget(
-      initQuality: initQuality,
-      initFps: initFps,
-      setQuality: isQuanlityFixed
-          ? null
-          : (v) {
-              bind.mainSetUserDefaultOption(
-                  key: qualityKey, value: v.toString());
-            },
-      setFps: isFpsFixed
-          ? null
-          : (v) {
-              bind.mainSetUserDefaultOption(key: fpsKey, value: v.toString());
-            },
-      showFps: true,
-      showMoreQuality: true);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final preset in kRemoteQualityPresets)
+              Tooltip(
+                message:
+                    '请求 ${preset.customFps} FPS / ${preset.customImageQuality}% 码率；仍由 QoS 按拥塞自动降档，不是 4K60 保证',
+                child: ActionChip(
+                  label: Text(preset.label),
+                  onPressed: presetEnabled
+                      ? () async {
+                          await applyRemoteQualityPreset(
+                              preset,
+                              (key, value) => bind.mainSetUserDefaultOption(
+                                  key: key, value: value));
+                          setState(() {});
+                        }
+                      : null,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        customImageQualityWidget(
+            initQuality: initQuality,
+            initFps: initFps,
+            setQuality: isQuanlityFixed
+                ? null
+                : (v) {
+                    bind.mainSetUserDefaultOption(
+                        key: qualityKey, value: v.toString());
+                  },
+            setFps: isFpsFixed
+                ? null
+                : (v) {
+                    bind.mainSetUserDefaultOption(
+                        key: fpsKey, value: v.toString());
+                  },
+            showFps: true,
+            showMoreQuality: true),
+      ],
+    );
+  });
 }
 
 List<Widget> ServerConfigImportExportWidgets(
