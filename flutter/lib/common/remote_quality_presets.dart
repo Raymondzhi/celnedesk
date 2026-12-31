@@ -16,12 +16,13 @@ class RemoteQualityPreset {
   final int customFps;
 
   Map<String, String> get options => {
-        kOptionImageQuality: imageQuality,
+        kRemoteImageQualityOptionKey: imageQuality,
         kCustomImageQualityOptionKey: '$customImageQuality',
         kCustomFpsOptionKey: '$customFps',
       };
 }
 
+const String kRemoteImageQualityOptionKey = 'image_quality';
 const String kCustomImageQualityOptionKey = 'custom_image_quality';
 const String kCustomFpsOptionKey = 'custom-fps';
 const String _kCustomImageQuality = 'custom';

@@ -7,6 +7,7 @@ void main() {
     expect(kRemoteQualityPreset60Fps.imageQuality, kRemoteImageQualityCustom);
     expect(kRemoteQualityPreset60Fps.customImageQuality, 50);
     expect(kRemoteQualityPreset60Fps.customFps, 60);
+    expect(kRemoteImageQualityOptionKey, kOptionImageQuality);
 
     // Selecting a preset must not change the product defaults.
     expect(kRemoteImageQualityBalanced, 'balanced');
