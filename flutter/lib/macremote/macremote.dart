@@ -29,8 +29,26 @@ class MacRemoteSession {
   static final Map<String, String> _peerSessions = {};
   static final Map<String, List<int>> _inputCounters = {};
   static Timer? _inputFlushTimer;
+  // 同一设备只允许一个 open 在途；双击/重复点击复用同一 Future，禁止重复
+  // 轮换临时密码。与平台 open_session single-flight 互补（旧网关也安全）。
+  static final Map<String, Future<Map<String, dynamic>>> _openInFlight = {};
+  // 同一 rustdesk_id 只允许一个连接启动流程，防止双击在 open 返回后
+  // 同时调用两次 connect()。
+  static final Set<String> _connectStarting = {};
 
   static bool get loggedIn => token != null && token!.isNotEmpty;
+
+  static bool isManagedRustdeskId(String rid) => _byRustdeskId.containsKey(rid);
+
+  static bool beginConnect(String rid) {
+    if (_connectStarting.contains(rid)) return false;
+    _connectStarting.add(rid);
+    return true;
+  }
+
+  static void endConnect(String rid) {
+    _connectStarting.remove(rid);
+  }
 
   /// 恢复 token：优先 OS 安全存储（Keychain / Credential Manager / Keystore），
   /// 读取失败时兼容旧版 local option。
@@ -122,10 +140,33 @@ class MacRemoteSession {
     }
     final d = _byRustdeskId[rid];
     if (d == null) return null;
-    final r = await _post('/v1/devices/${d['id']}/rustdesk/open', const {}, auth: true);
+    return openForDeviceId('${d['id']}');
+  }
+
+  /// 平台先完成 open/轮换并返回新密码；调用方必须 await 本方法成功后才
+  /// 能调用 connect(...)，并用返回的 password 作为首次登录凭据。
+  /// 不在日志/命令行/本地配置记录密码；同设备并发请求复用同一 Future。
+  static Future<Map<String, dynamic>> openForDeviceId(String deviceId) {
+    final existing = _openInFlight[deviceId];
+    if (existing != null) return existing;
+    final future = _openForDeviceIdOnce(deviceId);
+    _openInFlight[deviceId] = future;
+    return future.whenComplete(() {
+      if (identical(_openInFlight[deviceId], future)) {
+        _openInFlight.remove(deviceId);
+      }
+    });
+  }
+
+  static Future<Map<String, dynamic>> _openForDeviceIdOnce(String deviceId) async {
+    final r = await _post('/v1/devices/$deviceId/rustdesk/open', const {}, auth: true);
     final credential = jsonDecode(r.body) as Map<String, dynamic>;
-    await startSessionWatch('${d['id']}', '${credential['rustdesk_id'] ?? rid}',
-        sessionId: credential['session_id'] as String?);
+    final rid = (credential['rustdesk_id'] ?? '').toString().trim();
+    final password = (credential['password'] ?? '').toString();
+    if (rid.isEmpty || password.isEmpty) {
+      throw Exception('平台未返回有效的 RustDesk 临时会话');
+    }
+    await startSessionWatch(deviceId, rid, sessionId: credential['session_id'] as String?);
     return credential;
   }
 
@@ -449,14 +490,16 @@ class _MacRemoteDialogState extends State<_MacRemoteDialog> {
     });
     try {
       final id = device['id'] as String;
-      final r = await _post('/v1/devices/$id/rustdesk/open', const {}, auth: true);
-      final j = jsonDecode(r.body) as Map<String, dynamic>;
-      final rid = j['rustdesk_id'] as String;
-      final password = j['password'] as String;
+      // 必须等平台 open 完成（轮换后的新密码）后才创建连接；openForDeviceId
+      // 内部做设备级 single-flight，session watch 也只启动一次。
+      final j = await MacRemoteSession.openForDeviceId(id);
+      final rid = (j['rustdesk_id'] ?? '').toString().trim();
+      final password = (j['password'] ?? '').toString();
+      if (rid.isEmpty || password.isEmpty) {
+        throw Exception('平台未返回有效的 RustDesk 临时会话');
+      }
       if (!mounted) return;
       final pageContext = widget.pageContext;
-      await MacRemoteSession.startSessionWatch(id, rid,
-          sessionId: j['session_id'] as String?);
       if (!mounted) return;
       Navigator.of(context).pop();
       await connect(pageContext, rid, password: password);

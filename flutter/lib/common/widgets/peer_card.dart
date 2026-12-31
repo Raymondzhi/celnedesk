@@ -1582,12 +1582,23 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     String loginMethod = ''}) async {
   await MacRemoteSession.restore();
   if (MacRemoteSession.loggedIn) {
+    // 同一 rustdesk_id 只允许一个连接启动流程：双击/多次点击时第二次
+    // 直接返回，避免在 open 返回后并发 connect 两次。
+    if (!MacRemoteSession.beginConnect(peer.id)) return;
     try {
       final credential = await MacRemoteSession.openForRustdeskId(peer.id);
       if (credential != null) {
-        connect(context, peer.id,
+        final rid = (credential['rustdesk_id'] ?? '').toString().trim();
+        final password = (credential['password'] ?? '').toString();
+        if (rid != peer.id || password.isEmpty) {
+          showToast('MacRemote: 平台未返回有效的临时会话，请刷新设备列表后重试');
+          return;
+        }
+        // 必须先 await open 拿到轮换后的新密码，再以新密码调用 connect；
+        // 密码只在本机内存传递，不打印、不写日志/配置/命令行。
+        await connect(context, rid,
             loginMethod: loginMethod,
-            password: credential['password'] as String,
+            password: password,
             isFileTransfer: isFileTransfer,
             isTerminal: isTerminal,
             isViewCamera: isViewCamera,
@@ -1595,9 +1606,16 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
             isRDP: isRDP);
         return;
       }
+      // 已知属于平台但本次没拿到凭据时，不能回退到原生空密码连接。
+      if (MacRemoteSession.isManagedRustdeskId(peer.id)) {
+        showToast('MacRemote: 未获取到临时密码，请刷新设备列表后重试');
+        return;
+      }
     } catch (e) {
       showToast('MacRemote: $e');
       return;
+    } finally {
+      MacRemoteSession.endConnect(peer.id);
     }
   }
   var password = '';
