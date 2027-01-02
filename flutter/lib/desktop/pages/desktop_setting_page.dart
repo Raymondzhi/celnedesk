@@ -954,8 +954,19 @@ class _GeneralState extends State<_General> {
         isServer: false,
         update: (_) => setState(() {}),
       ),
+      _OptionCheckBox(
+        context,
+        'Use the first ready connection',
+        kOptionPreferReadyTransport,
+        isServer: false,
+        update: (_) => setState(() {}),
+        trailing: const InfoTooltipIcon(tipKey: 'prefer-ready-transport-tip'),
+      ),
       () {
         final enabled = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
+        final preferReady =
+            mainGetLocalBoolOptionSync(kOptionPreferReadyTransport);
+        final delayEnabled = enabled && !preferReady;
         final isOptFixed = isOptionFixed(kOptionRelayFallbackDelay);
         return Offstage(
           offstage: !enabled,
@@ -969,7 +980,7 @@ class _GeneralState extends State<_General> {
                   width: 95,
                   child: TextField(
                     controller: controller,
-                    enabled: enabled && !isOptFixed,
+                    enabled: delayEnabled && !isOptFixed,
                     onChanged: (v) => typed.value = v,
                     inputFormatters: [
                       // Seconds, at most one decimal. Clearing the field is
@@ -987,7 +998,7 @@ class _GeneralState extends State<_General> {
                 Obx(() => Offstage(
                       offstage: typed.value.trim() == saved.value.trim(),
                       child: ElevatedButton(
-                        onPressed: enabled &&
+                        onPressed: delayEnabled &&
                                 !isOptFixed &&
                                 !typed.value.trim().endsWith('.') &&
                                 double.tryParse(typed.value.trim()) != 0
@@ -1004,7 +1015,7 @@ class _GeneralState extends State<_General> {
                       ),
                     ))
               ]),
-              enabled: enabled && !isOptFixed,
+              enabled: delayEnabled && !isOptFixed,
             ),
           ),
         );

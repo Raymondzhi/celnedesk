@@ -1361,6 +1361,13 @@ pub fn get_webrtc_enabled() -> bool {
     )
 }
 
+pub fn get_prefer_ready_transport_enabled() -> bool {
+    config::option2bool(
+        keys::OPTION_PREFER_READY_TRANSPORT,
+        &get_local_option(keys::OPTION_PREFER_READY_TRANSPORT),
+    )
+}
+
 pub fn get_local_option(key: &str) -> String {
     let v = LocalConfig::get_option(key);
     if key == keys::OPTION_ENABLE_UDP_PUNCH

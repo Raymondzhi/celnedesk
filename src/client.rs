@@ -587,7 +587,7 @@ impl Client {
             return race_transports_prefer_webrtc(
                 preferred_fut,
                 vec![fallback_fut],
-                Self::relay_fallback_delay_ms(),
+                Self::transport_preference_window_ms(),
                 |result| result.0 .1,
             )
             .await;
@@ -647,6 +647,18 @@ impl Client {
         {
             Ok(secs) if secs.is_finite() && secs > 0.0 => (secs * 1000.0).round() as u64,
             _ => Self::RELAY_FALLBACK_DELAY_MS,
+        }
+    }
+
+    /// Window for parking an established relay so a slower direct attempt can still win.
+    /// `prefer-ready-transport` removes the window: the first transport that is ready is used
+    /// at once and the remaining attempts are dropped with the race. The configured delay
+    /// still applies when the option is turned off.
+    fn transport_preference_window_ms() -> u64 {
+        if crate::get_prefer_ready_transport_enabled() {
+            0
+        } else {
+            Self::relay_fallback_delay_ms()
         }
     }
 
@@ -1180,7 +1192,7 @@ impl Client {
                                 race_transports_prefer_webrtc(
                                     webrtc_fut,
                                     connect_futures,
-                                    Self::relay_fallback_delay_ms(),
+                                    Self::transport_preference_window_ms(),
                                     |result| result.3,
                                 )
                                 .await
@@ -1526,7 +1538,7 @@ impl Client {
                 race_transports_prefer_webrtc(
                     webrtc_fut,
                     direct_futures,
-                    Self::relay_fallback_delay_ms(),
+                    Self::transport_preference_window_ms(),
                     |r| r.3,
                 )
                 .await
@@ -5631,6 +5643,34 @@ mod webrtc_race_tests {
             vec![ok_after(120, "relay")],
             60_000,
             |result| *result == "direct",
+        )
+        .await
+        .unwrap();
+        assert_eq!(got, "direct");
+    }
+
+    #[tokio::test]
+    async fn zero_window_commits_relay_immediately() {
+        let start = Instant::now();
+        let got = race_transports_prefer_webrtc(
+            ok_after(60_000, "webrtc"),
+            vec![ok_after(10, "relay")],
+            0,
+            NOT_P2P,
+        )
+        .await
+        .unwrap();
+        assert_eq!(got, "relay");
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn zero_window_still_prefers_a_direct_result_that_is_ready_first() {
+        let got = race_transports_prefer_webrtc(
+            ok_after(60_000, "relay"),
+            vec![ok_after(10, "direct")],
+            0,
+            |tag| *tag == "direct",
         )
         .await
         .unwrap();
