@@ -957,7 +957,7 @@ class _GeneralState extends State<_General> {
       _OptionCheckBox(
         context,
         'Use the first ready connection',
-        kOptionPreferReadyTransport,
+        kOptionAllowPreferReadyTransport,
         isServer: false,
         update: (_) => setState(() {}),
         trailing: const InfoTooltipIcon(tipKey: 'prefer-ready-transport-tip'),
@@ -965,7 +965,7 @@ class _GeneralState extends State<_General> {
       () {
         final enabled = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
         final preferReady =
-            mainGetLocalBoolOptionSync(kOptionPreferReadyTransport);
+            mainGetLocalBoolOptionSync(kOptionAllowPreferReadyTransport);
         final delayEnabled = enabled && !preferReady;
         final isOptFixed = isOptionFixed(kOptionRelayFallbackDelay);
         return Offstage(

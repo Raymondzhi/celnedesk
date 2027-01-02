@@ -651,11 +651,11 @@ impl Client {
     }
 
     /// Window for parking an established relay so a slower direct attempt can still win.
-    /// `prefer-ready-transport` removes the window: the first transport that is ready is used
-    /// at once and the remaining attempts are dropped with the race. The configured delay
-    /// still applies when the option is turned off.
+    /// `allow-prefer-ready-transport` (opt-in, default off) removes the window: the first
+    /// transport that is ready is used at once and the remaining attempts are dropped with
+    /// the race. The configured delay still applies while the option is off.
     fn transport_preference_window_ms() -> u64 {
-        if crate::get_prefer_ready_transport_enabled() {
+        if crate::get_allow_prefer_ready_transport_enabled() {
             0
         } else {
             Self::relay_fallback_delay_ms()

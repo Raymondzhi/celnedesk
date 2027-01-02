@@ -780,7 +780,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Relay fallback delay in seconds", "回落到中继前的等待时间（秒）"),
         ("relay-fallback-delay-tip", "已经建立的中继连接会等待直连的 WebRTC 多久，超过这个时间就改用中继。调大可以让较慢的直连有更多机会胜出；调小则在无法直连的网络上更快回落到中继。留空表示使用默认值 2.5 秒。"),
         ("Use the first ready connection", "使用最先就绪的连接"),
-        ("prefer-ready-transport-tip", "开启后，中继连接一旦就绪就立即使用，不再等待较慢的直连 WebRTC 尝试。直连仍会并行尝试，先完成则优先使用。关闭后恢复下方的中继回退等待时间。"),
+        ("prefer-ready-transport-tip", "开启后，中继连接一旦就绪就立即使用，不再等待较慢的直连 WebRTC 尝试。直连仍会并行尝试，先完成则优先使用。默认关闭；仅在确认适合优先走中继的公网或测试配置中开启，避免局域网/可直连环境失去直连优先。"),
         ("To start a voice call, enable \"Audio capture\" on the \"Share screen\" page.", "开始语音通话前请在\"共享屏幕\"页面启用\"音频录制\"。"),
         ("Keyboard shortcuts", "键盘快捷键"),
         ("Configure shortcuts...", "配置快捷键..."),

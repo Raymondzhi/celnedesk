@@ -1361,10 +1361,10 @@ pub fn get_webrtc_enabled() -> bool {
     )
 }
 
-pub fn get_prefer_ready_transport_enabled() -> bool {
+pub fn get_allow_prefer_ready_transport_enabled() -> bool {
     config::option2bool(
-        keys::OPTION_PREFER_READY_TRANSPORT,
-        &get_local_option(keys::OPTION_PREFER_READY_TRANSPORT),
+        keys::OPTION_ALLOW_PREFER_READY_TRANSPORT,
+        &get_local_option(keys::OPTION_ALLOW_PREFER_READY_TRANSPORT),
     )
 }
 
